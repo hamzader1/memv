@@ -1,0 +1,79 @@
+use super::{Result, error::Error::*, sys::unix::MemvInner};
+use std::marker::PhantomData;
+use std::ops::Range;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+pub trait Backing: std::fmt::Debug {}
+#[derive(Debug)]
+pub struct Anon;
+
+impl Backing for Anon {}
+
+pub struct Writer<B: Backing = Anon> {
+    inner: Arc<MemvInner>,
+    commited: usize,
+    _m: PhantomData<B>,
+}
+
+impl Writer<Anon> {
+    pub fn anon(max_len: usize) -> Result<Self> {
+        let inner = Arc::new(MemvInner::new_anon(max_len)?);
+        Ok(Self {
+            inner,
+            commited: 0,
+            _m: PhantomData,
+        })
+    }
+}
+
+impl<B: Backing> Writer<B> {
+    pub fn append(&mut self, data: &[u8]) -> Result<Range<usize>> {
+        let remaining = self.inner.remaining();
+        let data_len = data.len();
+        if self.inner.remaining() < data.len() {
+            return Err(Full {
+                remaining,
+                requested: data_len,
+            });
+        }
+        let start = self.inner.published.load(Ordering::Relaxed);
+        let end = start + data_len;
+        unsafe {
+            std::ptr::copy(
+                data.as_ptr(),
+                self.inner.base.add(start) as *mut u8,
+                data_len,
+            );
+        }
+        self.inner.published.store(end, Ordering::Release);
+        Ok(start..end)
+    }
+
+    pub fn reader(&self) -> Reader {
+        Reader {
+            inner: self.inner.clone(),
+        }
+    }
+}
+
+// impl<B: Backing> std::io::Write for Writer<B> {}
+
+pub struct Reader {
+    inner: Arc<MemvInner>,
+}
+impl Reader {
+    pub fn len(&self) -> usize {
+        self.inner.published.load(Ordering::Relaxed)
+    }
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    pub fn as_slice(&self) -> &[u8] {
+        unsafe {
+            std::slice::from_raw_parts(
+                self.inner.base as *const u8,
+                self.inner.published.load(Ordering::Relaxed),
+            )
+        }
+    }
+}
