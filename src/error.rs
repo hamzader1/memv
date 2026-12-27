@@ -1,13 +1,23 @@
 #[derive(Debug)]
-pub(crate) enum Error {
+pub enum Error {
     Io(std::io::Error),
     InvalidAlignment,
+    Full { remaining: usize, requested: usize },
 }
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Io(e) => write!(f, "{}", e),
             Self::InvalidAlignment => write!(f, "invalid memory alignment"),
+            Self::Full {
+                remaining,
+                requested,
+            } => {
+                write!(
+                    f,
+                    "buffer full: requested {requested} bytes, only {remaining} remaining"
+                )
+            }
         }
     }
 }
