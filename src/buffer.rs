@@ -28,7 +28,6 @@ impl Writer<Anon> {
 
 impl<B: Backing> Writer<B> {
     pub fn append(&mut self, data: &[u8]) -> Result<Range<usize>> {
-        let remaining = self.inner.remaining();
         let data_len = data.len();
         self.check_room_for(data_len)?;
         let start = self.inner.published.load(Ordering::Relaxed);
