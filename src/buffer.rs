@@ -49,6 +49,41 @@ impl<B: Backing> Writer<B> {
         Ok(start..end)
     }
 
+    pub fn publish(&mut self, n: usize) -> Result<()> {
+        let remaining = self.inner.remaining();
+        if remaining < n {
+            return Err(Full {
+                remaining,
+                requested: n,
+            });
+        }
+        let curr = self.inner.published.load(Ordering::Relaxed);
+        self.inner.published.store(curr + n, Ordering::Release);
+        Ok(())
+    }
+
+    pub fn spare(&mut self, n: usize) -> Result<&mut [u8]> {
+        self.check_room_for(n)?;
+        unsafe {
+            Ok(std::slice::from_raw_parts_mut(
+                self.inner
+                    .base
+                    .add(self.inner.published.load(Ordering::Relaxed)) as _,
+                n,
+            ))
+        }
+    }
+    fn check_room_for(&self, requested: usize) -> Result<()> {
+        let remaining = self.inner.remaining();
+        if remaining < requested {
+            return Err(Full {
+                remaining,
+                requested,
+            });
+        }
+        Ok(())
+    }
+
     pub fn reader(&self) -> Reader {
         Reader {
             inner: self.inner.clone(),
