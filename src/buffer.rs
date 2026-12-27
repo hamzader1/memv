@@ -30,16 +30,11 @@ impl<B: Backing> Writer<B> {
     pub fn append(&mut self, data: &[u8]) -> Result<Range<usize>> {
         let remaining = self.inner.remaining();
         let data_len = data.len();
-        if self.inner.remaining() < data.len() {
-            return Err(Full {
-                remaining,
-                requested: data_len,
-            });
-        }
+        self.check_room_for(data_len)?;
         let start = self.inner.published.load(Ordering::Relaxed);
         let end = start + data_len;
         unsafe {
-            std::ptr::copy_nonoverlapping(
+            std::ptr::copy(
                 data.as_ptr(),
                 self.inner.base.add(start) as *mut u8,
                 data_len,
