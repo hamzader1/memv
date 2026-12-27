@@ -39,7 +39,7 @@ impl<B: Backing> Writer<B> {
         let start = self.inner.published.load(Ordering::Relaxed);
         let end = start + data_len;
         unsafe {
-            std::ptr::copy(
+            std::ptr::copy_nonoverlapping(
                 data.as_ptr(),
                 self.inner.base.add(start) as *mut u8,
                 data_len,
