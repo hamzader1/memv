@@ -1,3 +1,6 @@
+use crate::page_size;
+use crate::sys::align_up;
+
 use super::{Result, error::Error::*, sys::unix::MemvInner};
 use std::marker::PhantomData;
 use std::ops::Range;

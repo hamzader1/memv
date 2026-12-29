@@ -1,11 +1,9 @@
 #![allow(dead_code, unused_variables, unused_imports)]
 pub mod buffer;
 pub mod error;
-/* TODO */
-// #[cfg_attr(target_family = "unix", path = "sys/unix.rs")]
 pub mod sys;
 pub use buffer::*;
-pub use error::Result;
+pub(crate) use error::Result;
 pub use sys::unix::page_size;
 
 #[cfg(test)]

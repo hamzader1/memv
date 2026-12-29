@@ -1,3 +1,5 @@
+use std::io::ErrorKind;
+
 #[derive(Debug)]
 pub enum Error {
     Io(std::io::Error),
@@ -29,4 +31,5 @@ impl From<std::io::Error> for Error {
         Self::Io(value)
     }
 }
+
 pub(crate) type Result<T> = std::result::Result<T, Error>;

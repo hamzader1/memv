@@ -1,6 +1,4 @@
 pub mod unix;
-use libc::_SC_PAGE_SIZE;
-
 use super::{Result, error::Error};
 
 pub(crate) fn align_up(size: usize, align: usize) -> crate::error::Result<usize> {
