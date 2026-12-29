@@ -60,7 +60,8 @@ impl Writer<FileBacked> {
     pub unsafe fn open<P: AsRef<Path>>(path: P, max_len: usize) -> Result<Self> {
         let file = OpenOptions::new()
             .read(true)
-            .append(true)
+            .write(true)
+            .create(true)
             .open(path.as_ref())?;
         let inner = Arc::new(MemvInner::map_file(file, max_len)?);
         inner.mprotect(libc::PROT_NONE, None)?;
