@@ -83,9 +83,18 @@ impl<B: Backing> Writer<B> {
             inner: self.inner.clone(),
         }
     }
-}
+    fn grow(&mut self, n: usize) -> Result<()> {
+        let target_len = align_up(
+            self.inner.published.load(Ordering::Relaxed) + n,
+            page_size(),
+        )?;
 
-// impl<B: Backing> std::io::Write for Writer<B> {}
+        self.inner
+            .mprotect(libc::PROT_READ | libc::PROT_WRITE, Some(target_len))?;
+        self.commited = target_len;
+        Ok(())
+    }
+}
 
 pub struct Reader {
     inner: Arc<MemvInner>,
