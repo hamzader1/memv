@@ -45,7 +45,24 @@ pub struct Writer<B: Backing = Anon> {
 
 impl Writer<Anon> {
     pub fn anon(max_len: usize) -> Result<Self> {
-        let inner = Arc::new(MemvInner::new_anon(max_len)?);
+        let inner = Arc::new(MemvInner::map_anon(max_len)?);
+        inner.mprotect(libc::PROT_NONE, None)?;
+        Ok(Self {
+            inner,
+            commited: 0,
+            _m: PhantomData,
+        })
+    }
+}
+
+#[allow(clippy::missing_safety_doc)]
+impl Writer<FileBacked> {
+    pub unsafe fn open<P: AsRef<Path>>(path: P, max_len: usize) -> Result<Self> {
+        let file = OpenOptions::new()
+            .read(true)
+            .append(true)
+            .open(path.as_ref())?;
+        let inner = Arc::new(MemvInner::map_file(file, max_len)?);
         inner.mprotect(libc::PROT_NONE, None)?;
         Ok(Self {
             inner,
