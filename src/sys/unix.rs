@@ -12,6 +12,7 @@ use super::align_up;
 #[derive(Debug)]
 pub struct MemvInner {
     pub(crate) base: *mut c_void,
+
     len: usize,
     cap: usize,
     pub(crate) published: AtomicUsize,
@@ -19,13 +20,16 @@ pub struct MemvInner {
 }
 impl MemvInner {
     fn new(file: Option<File>, len: usize, prot: libc::c_int, flags: libc::c_int) -> Result<Self> {
+        if len == 0 {
+            return Err(ZeroLength);
+        }
         let fd = if let Some(file) = &file {
             file.as_raw_fd()
         } else {
             -1
         };
 
-        let aligned_len = align_up(len.max(1), page_size())?;
+        let aligned_len = align_up(len, page_size())?;
 
         let ptr = unsafe { libc::mmap(std::ptr::null_mut(), aligned_len, prot, flags, fd, 0) };
         if ptr == MAP_FAILED {
