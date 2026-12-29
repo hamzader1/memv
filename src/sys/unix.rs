@@ -25,7 +25,7 @@ impl MemvInner {
             -1
         };
 
-        let aligned_len = align_up(len, page_size())?;
+        let aligned_len = align_up(len.max(1), page_size())?;
 
         let ptr = unsafe { libc::mmap(std::ptr::null_mut(), aligned_len, prot, flags, fd, 0) };
         if ptr == MAP_FAILED {
@@ -71,7 +71,7 @@ impl MemvInner {
         self.len
     }
     pub fn mprotect(&self, prot: libc::c_int, len: Option<usize>) -> Result<()> {
-        let len = if let Some(len) = len { len } else { self.len };
+        let len = if let Some(len) = len { len } else { self.cap };
         if unsafe { libc::mprotect(self.base, len, prot) } == 0 {
             Ok(())
         } else {
