@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::align_up;
 
+#[derive(Debug)]
 pub(crate) struct MemvInner {
     pub(crate) base: *mut c_void,
     len: usize,
@@ -19,7 +20,7 @@ impl MemvInner {
         let ptr = unsafe {
             libc::mmap(
                 std::ptr::null_mut::<c_void>(),
-                len,
+                aligned_len,
                 PROT_WRITE | PROT_READ,
                 MAP_ANON | MAP_PRIVATE,
                 -1,

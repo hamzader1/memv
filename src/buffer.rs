@@ -9,6 +9,7 @@ pub struct Anon;
 
 impl Backing for Anon {}
 
+#[derive(Debug)]
 pub struct Writer<B: Backing = Anon> {
     inner: Arc<MemvInner>,
     commited: usize,
