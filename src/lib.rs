@@ -326,4 +326,90 @@ mod tests {
         });
         assert_eq!(reader.as_slice(), b"hello");
     }
+
+    #[test]
+    fn anon_creation_with_unaligned_lengths_succeeds() {
+        assert!(Writer::anon(1).is_ok());
+        assert!(Writer::anon(25).is_ok());
+        assert!(Writer::anon(page_size() + 1).is_ok());
+    }
+
+    #[test]
+    fn append_crossing_page_boundary_commits_new_page() {
+        let ps = page_size();
+        let mut writer = Writer::anon(ps + 1).unwrap();
+        assert_eq!(writer.append(&vec![0x11u8; ps]).unwrap(), 0..ps);
+        assert_eq!(writer.append(&[0x22u8; 1]).unwrap(), ps..ps + 1);
+        let reader = writer.reader();
+        assert_eq!(reader.len(), ps + 1);
+        assert!(reader.as_slice()[..ps].iter().all(|&b| b == 0x11));
+        assert_eq!(reader.as_slice()[ps], 0x22);
+        assert_full(writer.append(&[0x33u8; 1]).unwrap_err(), 0, 1);
+    }
+
+    #[test]
+    fn spare_crossing_page_boundary_commits_new_page() {
+        let ps = page_size();
+        let mut writer = Writer::anon(ps + 10).unwrap();
+        writer.append(&vec![0xAAu8; ps]).unwrap();
+        let reader = writer.reader();
+        writer.spare(10).unwrap().copy_from_slice(&[0xBBu8; 10]);
+        assert_eq!(reader.len(), ps, "unpublished spare stays invisible");
+        writer.publish(10).unwrap();
+        assert_eq!(reader.len(), ps + 10);
+        assert!(reader.as_slice()[ps..].iter().all(|&b| b == 0xBB));
+    }
+
+    #[test]
+    fn many_small_appends_grow_page_by_page_and_stay_intact() {
+        let ps = page_size();
+        let total = 2 * ps + 3;
+        let mut writer = Writer::anon(total).unwrap();
+        let mut expected = Vec::with_capacity(total);
+        for i in 0..total {
+            let byte = (i % 251) as u8;
+            assert_eq!(writer.append(&[byte]).unwrap(), i..i + 1);
+            expected.push(byte);
+        }
+        assert_eq!(writer.reader().len(), total);
+        assert_eq!(writer.reader().as_slice(), expected.as_slice());
+    }
+
+    #[test]
+    fn growth_across_pages_does_not_move_published_bytes() {
+        let ps = page_size();
+        let mut writer = Writer::anon(4 * ps).unwrap();
+        let reader = writer.reader();
+        writer.append(b"hello").unwrap();
+        let first = reader.as_slice();
+        let first_ptr = first.as_ptr();
+        writer.append(&vec![0u8; ps + 1]).unwrap();
+        writer.append(&[9u8; 7]).unwrap();
+        assert_eq!(first, b"hello");
+        assert_eq!(first_ptr, reader.as_slice().as_ptr());
+    }
+
+    #[test]
+    fn failed_append_neither_commits_nor_publishes() {
+        let ps = page_size();
+        let mut writer = Writer::anon(ps + 5).unwrap();
+        writer.append(&vec![0x44u8; ps]).unwrap();
+        let reader = writer.reader();
+        assert_full(writer.append(&[0x55u8; 6]).unwrap_err(), 5, 6);
+        assert_eq!(reader.len(), ps, "failed append must publish nothing");
+        assert_eq!(writer.append(&[0x55u8; 5]).unwrap(), ps..ps + 5);
+        assert_eq!(reader.len(), ps + 5);
+    }
+
+    #[test]
+    fn empty_append_and_spare_zero_on_fresh_writer_publish_nothing() {
+        let mut writer = Writer::anon(64).unwrap();
+        let reader = writer.reader();
+        assert_eq!(writer.spare(0).unwrap().len(), 0);
+        assert_eq!(writer.append(b"").unwrap(), 0..0);
+        writer.publish(0).unwrap();
+        assert!(reader.is_empty());
+        writer.append(b"ok").unwrap();
+        assert_eq!(reader.as_slice(), b"ok");
+    }
 }
