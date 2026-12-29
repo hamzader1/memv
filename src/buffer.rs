@@ -29,7 +29,6 @@ impl Backing for FileBacked {
         let Some(ref file) = inner.file else {
             return Err(MissingFile);
         };
-
         file.set_len(target_len as _)?;
         inner.mprotect(libc::PROT_READ | libc::PROT_WRITE, Some(target_len))?;
         Ok(())
@@ -138,10 +137,8 @@ impl<B: Backing> Writer<B> {
         }
     }
     fn grow(&mut self, n: usize) -> Result<()> {
-        let target_len = align_up(
-            self.inner.published.load(Ordering::Relaxed) + n,
-            page_size(),
-        )?;
+        let required_len = self.inner.published.load(Ordering::Relaxed) + n;
+        let target_len = align_up(required_len, page_size())?;
         B::grow(&self.inner, target_len)?;
         self.commited = target_len;
         Ok(())
