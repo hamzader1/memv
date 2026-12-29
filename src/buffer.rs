@@ -70,6 +70,14 @@ impl Writer<FileBacked> {
             _m: PhantomData,
         })
     }
+
+    pub fn sync(&mut self) -> Result<()> {
+        let Some(ref file) = self.inner.file else {
+            return Err(MissingFile);
+        };
+        file.sync_all()?;
+        Ok(())
+    }
 }
 
 impl<B: Backing> Writer<B> {
