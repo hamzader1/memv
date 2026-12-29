@@ -2,15 +2,39 @@ use crate::page_size;
 use crate::sys::align_up;
 
 use super::{Result, error::Error::*, sys::unix::MemvInner};
+use std::fs::OpenOptions;
 use std::marker::PhantomData;
 use std::ops::Range;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-pub trait Backing: std::fmt::Debug {}
+
+pub trait Backing: std::fmt::Debug {
+    fn grow(inner: &MemvInner, target_len: usize) -> Result<()>;
+}
 #[derive(Debug)]
 pub struct Anon;
 
-impl Backing for Anon {}
+#[derive(Debug)]
+pub struct FileBacked;
+
+impl Backing for Anon {
+    fn grow(inner: &MemvInner, target_len: usize) -> Result<()> {
+        inner.mprotect(libc::PROT_READ | libc::PROT_WRITE, Some(target_len))?;
+        Ok(())
+    }
+}
+impl Backing for FileBacked {
+    fn grow(inner: &MemvInner, target_len: usize) -> Result<()> {
+        let Some(ref file) = inner.file else {
+            unreachable!()
+        };
+
+        file.set_len(target_len as _)?;
+        inner.mprotect(libc::PROT_READ | libc::PROT_WRITE, Some(target_len))?;
+        Ok(())
+    }
+}
 
 #[derive(Debug)]
 pub struct Writer<B: Backing = Anon> {
