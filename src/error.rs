@@ -4,6 +4,7 @@ use std::io::ErrorKind;
 pub enum Error {
     Io(std::io::Error),
     InvalidAlignment,
+    MissingFile,
     Full { remaining: usize, requested: usize },
 }
 impl std::fmt::Display for Error {
@@ -11,6 +12,7 @@ impl std::fmt::Display for Error {
         match self {
             Self::Io(e) => write!(f, "{}", e),
             Self::InvalidAlignment => write!(f, "invalid memory alignment"),
+            Self::MissingFile => write!(f, "file-backed writer has no file"),
             Self::Full {
                 remaining,
                 requested,
