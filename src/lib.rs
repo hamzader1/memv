@@ -8,6 +8,8 @@ pub use sys::unix::page_size;
 
 #[cfg(test)]
 mod tests {
+    use std::io::Read;
+
     use crate::error::Error;
     use crate::sys::{align_up, align_up_unchecked};
     use crate::{Reader, Writer, page_size};
@@ -68,7 +70,7 @@ mod tests {
 
     #[test]
     fn zero_capacity_writer_is_rejected() {
-        assert!(Writer::anon(0).is_err());
+        assert!(matches!(Writer::anon(0), Err(Error::ZeroLength)));
     }
 
     #[test]
@@ -113,8 +115,6 @@ mod tests {
 
     #[test]
     fn append_exactly_to_user_capacity_then_full() {
-        // 25 is not a page multiple: the limit is the user's 25,
-        // not the page-aligned mapping length.
         let mut writer = Writer::anon(25).unwrap();
         assert_eq!(writer.append(&[7u8; 25]).unwrap(), 0..25);
         assert_eq!(writer.reader().len(), 25);
@@ -128,7 +128,6 @@ mod tests {
         let reader = writer.reader();
         assert_full(writer.append(&vec![0u8; 5001]).unwrap_err(), 5000, 5001);
         assert!(reader.is_empty());
-        // The failed append changed nothing: a fitting append still works.
         assert_eq!(writer.append(&vec![0u8; 5000]).unwrap(), 0..5000);
         assert_eq!(reader.len(), 5000);
     }
@@ -142,7 +141,6 @@ mod tests {
             let spare = writer.spare(3).unwrap();
             assert_eq!(spare.len(), 3);
             spare.copy_from_slice(b"XYZ");
-            // Written but not published: readers still see only "hi".
             assert_eq!(reader.as_slice(), b"hi");
         }
         writer.publish(3).unwrap();
@@ -166,7 +164,6 @@ mod tests {
         let mut writer = Writer::anon(16).unwrap();
         writer.append(b"hi").unwrap();
         writer.spare(3).unwrap().copy_from_slice(b"XYZ");
-        // Never published, so the next append reuses the same tail.
         assert_eq!(writer.append(b"ab").unwrap(), 2..4);
         assert_eq!(writer.reader().as_slice(), b"hiab");
     }
@@ -182,7 +179,6 @@ mod tests {
         writer.append(b"hi").unwrap();
         writer.spare(3).unwrap().copy_from_slice(b"XYZ");
         assert_full(writer.publish(9).unwrap_err(), 8, 9);
-        // A failed publish must not partially publish.
         assert_eq!(reader.as_slice(), b"hi");
 
         writer.publish(3).unwrap();
@@ -196,7 +192,6 @@ mod tests {
         let reader = writer.reader();
         assert_full(writer.spare(9).unwrap_err(), 8, 9);
         assert_eq!(reader.as_slice(), b"hi");
-        // A fitting spare still works afterwards.
         writer.spare(3).unwrap().copy_from_slice(b"XYZ");
         writer.publish(3).unwrap();
         assert_eq!(reader.as_slice(), b"hiXYZ");
@@ -231,7 +226,6 @@ mod tests {
             let mut writer = Writer::anon(64).unwrap();
             writer.append(b"data").unwrap();
             writer.reader()
-            // writer dropped here; the reader keeps the mapping alive
         };
         assert_eq!(reader.as_slice(), b"data");
         assert_eq!(reader.len(), 4);
@@ -411,5 +405,173 @@ mod tests {
         assert!(reader.is_empty());
         writer.append(b"ok").unwrap();
         assert_eq!(reader.as_slice(), b"ok");
+    }
+
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("memv-test-{}-{}-{}", std::process::id(), tag, n));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn file_open_creates_missing_file() {
+        let dir = temp_dir("create");
+        let path = dir.join("log.bin");
+        assert!(!path.exists());
+        let mut writer = unsafe { Writer::open(&path, 64) }.unwrap();
+        assert!(path.exists());
+        assert!(writer.reader().is_empty());
+        assert_eq!(writer.append(b"hello").unwrap(), 0..5);
+        assert_eq!(writer.reader().as_slice(), b"hello");
+        drop(writer);
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(&bytes[..5], b"hello");
+        assert_eq!(bytes.len(), align_up(5, page_size()).unwrap());
+        assert!(bytes[5..].iter().all(|&b| b == 0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn file_append_extends_file_past_page_boundary() {
+        let dir = temp_dir("grow");
+        let path = dir.join("log.bin");
+        let ps = page_size();
+        let mut writer = unsafe { Writer::open(&path, ps + 5) }.unwrap();
+        writer.append(&vec![0xABu8; ps]).unwrap();
+        writer.append(&[0xCDu8; 5]).unwrap();
+        let reader = writer.reader();
+        assert_eq!(reader.len(), ps + 5);
+        assert!(reader.as_slice()[..ps].iter().all(|&b| b == 0xAB));
+        assert!(reader.as_slice()[ps..].iter().all(|&b| b == 0xCD));
+        assert!(
+            std::fs::metadata(&path).unwrap().len() as usize >= ps + 5,
+            "file must cover every published byte before pages are touched"
+        );
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().len() as usize,
+            align_up(ps + 5, ps).unwrap(),
+            "file grows to the page-aligned target length, exactly like the anon commit"
+        );
+        drop(writer);
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(bytes.len(), align_up(ps + 5, ps).unwrap());
+        assert_eq!(&bytes[..ps + 5], reader.as_slice());
+        assert!(bytes[..ps].iter().all(|&b| b == 0xAB));
+        assert!(bytes[ps..ps + 5].iter().all(|&b| b == 0xCD));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn file_spare_and_publish_flow() {
+        let dir = temp_dir("spare");
+        let path = dir.join("log.bin");
+        let mut writer = unsafe { Writer::open(&path, 16) }.unwrap();
+        writer.append(b"hi").unwrap();
+        let reader = writer.reader();
+        writer.spare(3).unwrap().copy_from_slice(b"XYZ");
+        assert_eq!(reader.as_slice(), b"hi");
+        writer.publish(3).unwrap();
+        assert_eq!(reader.as_slice(), b"hiXYZ");
+        drop(writer);
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(&bytes[..5], b"hiXYZ");
+        assert_eq!(bytes.len(), align_up(5, page_size()).unwrap());
+        assert!(bytes[5..].iter().all(|&b| b == 0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn file_full_reports_remaining_and_requested() {
+        let dir = temp_dir("full");
+        let path = dir.join("log.bin");
+        let mut writer = unsafe { Writer::open(&path, 25) }.unwrap();
+        writer.append(&[7u8; 25]).unwrap();
+        assert_full(writer.append(&[7u8; 1]).unwrap_err(), 0, 1);
+        assert_eq!(writer.reader().len(), 25);
+        drop(writer);
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(bytes.len(), align_up(25, page_size()).unwrap());
+        assert_eq!(&bytes[..25], &[7u8; 25][..]);
+        assert!(bytes[25..].iter().all(|&b| b == 0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn file_sync_succeeds_after_append() {
+        let dir = temp_dir("sync");
+        let path = dir.join("log.bin");
+        let mut writer = unsafe { Writer::open(&path, 64) }.unwrap();
+        writer.append(b"durable").unwrap();
+        writer.sync().unwrap();
+        writer.append(b" more").unwrap();
+        writer.sync().unwrap();
+        drop(writer);
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(&bytes[..12], b"durable more");
+        assert_eq!(bytes.len(), align_up(12, page_size()).unwrap());
+        assert!(bytes[12..].iter().all(|&b| b == 0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn file_sync_on_fresh_writer_succeeds() {
+        let dir = temp_dir("syncfresh");
+        let path = dir.join("log.bin");
+        let mut writer = unsafe { Writer::open(&path, 64) }.unwrap();
+        writer.sync().unwrap();
+        assert!(writer.reader().is_empty());
+        drop(writer);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn file_reopen_recovers_synced_bytes() {
+        let dir = temp_dir("reopen");
+        let path = dir.join("log.bin");
+        {
+            let mut writer = unsafe { Writer::open(&path, 64) }.unwrap();
+            writer.append(b"persist").unwrap();
+            writer.sync().unwrap();
+        }
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(&bytes[..7], b"persist");
+        assert_eq!(bytes.len(), align_up(7, page_size()).unwrap());
+        assert!(bytes[7..].iter().all(|&b| b == 0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn file_reader_outlives_writer_and_still_reads() {
+        let dir = temp_dir("outlive");
+        let path = dir.join("log.bin");
+        let reader = {
+            let mut writer = unsafe { Writer::open(&path, 64) }.unwrap();
+            writer.append(b"data").unwrap();
+            writer.reader()
+        };
+        assert_eq!(reader.as_slice(), b"data");
+        assert_eq!(reader.len(), 4);
+        drop(reader);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_file_error_display() {
+        assert_eq!(
+            Error::MissingFile.to_string(),
+            "file-backed writer has no file"
+        );
+    }
+
+    #[test]
+    fn open_missing_parent_directory_errors() {
+        let dir = temp_dir("badparent");
+        let path = dir.join("nope").join("log.bin");
+        assert!(unsafe { Writer::open(&path, 64) }.is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
