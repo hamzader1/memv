@@ -133,9 +133,7 @@ impl<B: Backing> Writer<B> {
             self.inner.published.load(Ordering::Relaxed) + n,
             page_size(),
         )?;
-
-        self.inner
-            .mprotect(libc::PROT_READ | libc::PROT_WRITE, Some(target_len))?;
+        B::grow(&self.inner, target_len)?;
         self.commited = target_len;
         Ok(())
     }
