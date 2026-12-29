@@ -18,6 +18,7 @@ pub struct Writer<B: Backing = Anon> {
 impl Writer<Anon> {
     pub fn anon(max_len: usize) -> Result<Self> {
         let inner = Arc::new(MemvInner::new_anon(max_len)?);
+        inner.mprotect(libc::PROT_NONE, None)?;
         Ok(Self {
             inner,
             commited: 0,
@@ -29,7 +30,7 @@ impl Writer<Anon> {
 impl<B: Backing> Writer<B> {
     pub fn append(&mut self, data: &[u8]) -> Result<Range<usize>> {
         let data_len = data.len();
-        self.check_room_for(data_len)?;
+        self.adjust_for(data_len)?;
         let start = self.inner.published.load(Ordering::Relaxed);
         let end = start + data_len;
         unsafe {
@@ -57,7 +58,7 @@ impl<B: Backing> Writer<B> {
     }
 
     pub fn spare(&mut self, n: usize) -> Result<&mut [u8]> {
-        self.check_room_for(n)?;
+        self.adjust_for(n)?;
         unsafe {
             Ok(std::slice::from_raw_parts_mut(
                 self.inner
@@ -67,7 +68,7 @@ impl<B: Backing> Writer<B> {
             ))
         }
     }
-    fn check_room_for(&self, requested: usize) -> Result<()> {
+    fn adjust_for(&mut self, requested: usize) -> Result<()> {
         let remaining = self.inner.remaining();
         if remaining < requested {
             return Err(Full {
@@ -75,6 +76,11 @@ impl<B: Backing> Writer<B> {
                 requested,
             });
         }
+
+        if self.inner.published.load(Ordering::Relaxed) + requested > self.commited {
+            self.grow(requested)?;
+        }
+
         Ok(())
     }
 
