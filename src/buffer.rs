@@ -49,13 +49,7 @@ impl<B: Backing> Writer<B> {
     }
 
     pub fn publish(&mut self, n: usize) -> Result<()> {
-        let remaining = self.inner.remaining();
-        if remaining < n {
-            return Err(Full {
-                remaining,
-                requested: n,
-            });
-        }
+        self.adjust_for(n)?;
         let curr = self.inner.published.load(Ordering::Relaxed);
         self.inner.published.store(curr + n, Ordering::Release);
         Ok(())
