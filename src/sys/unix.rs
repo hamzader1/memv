@@ -40,7 +40,19 @@ impl MemvInner {
         }
     }
     pub(crate) fn remaining(&self) -> usize {
-        self.len - self.published.load(Ordering::Acquire)
+        self.len - self.published.load(Ordering::Relaxed)
+    }
+
+    pub fn len(&self) -> usize {
+        self.len
+    }
+    pub fn mprotect(&self, prot: libc::c_int, len: Option<usize>) -> Result<()> {
+        let len = if let Some(len) = len { len } else { self.len };
+        if unsafe { libc::mprotect(self.base, len, prot) } == 0 {
+            Ok(())
+        } else {
+            Err(Io(std::io::Error::last_os_error()))
+        }
     }
 }
 
