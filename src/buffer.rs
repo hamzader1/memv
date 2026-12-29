@@ -27,7 +27,7 @@ impl Backing for Anon {
 impl Backing for FileBacked {
     fn grow(inner: &MemvInner, target_len: usize) -> Result<()> {
         let Some(ref file) = inner.file else {
-            unreachable!()
+            return Err(MissingFile);
         };
 
         file.set_len(target_len as _)?;
