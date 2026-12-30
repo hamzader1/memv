@@ -6,6 +6,7 @@ pub enum Error {
     InvalidAlignment,
     MissingFile,
     ZeroLength,
+    Locked,
     Full { remaining: usize, requested: usize },
 }
 impl std::fmt::Display for Error {
@@ -15,6 +16,10 @@ impl std::fmt::Display for Error {
             Self::InvalidAlignment => write!(f, "invalid memory alignment"),
             Self::MissingFile => write!(f, "file-backed writer has no file"),
             Self::ZeroLength => write!(f, "zero-length mapping is not allowed"),
+            Self::Locked => write!(
+                f,
+                "lock acquisition failed because the operation would block"
+            ),
             Self::Full {
                 remaining,
                 requested,
