@@ -98,3 +98,9 @@ pub fn page_size() -> usize {
 
 unsafe impl Sync for MemvInner {}
 unsafe impl Send for MemvInner {}
+
+impl Drop for MemvInner {
+    fn drop(&mut self) {
+        unsafe { libc::munmap(self.base, self.cap) };
+    }
+}
