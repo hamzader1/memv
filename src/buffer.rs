@@ -61,7 +61,14 @@ impl Writer<FileBacked> {
             .read(true)
             .write(true)
             .create(true)
+            .truncate(true)
             .open(path.as_ref())?;
+
+        match file.try_lock() {
+            Ok(_) => {}
+            Err(TryLockError::Error(e)) => return Err(Io(e)),
+            Err(TryLockError::WouldBlock) => return Err(Locked),
+        }
         let inner = Arc::new(MemvInner::map_file(file, max_len)?);
         inner.mprotect(libc::PROT_NONE, None)?;
         Ok(Self {
