@@ -84,18 +84,14 @@ impl Log {
         /* For the time being ignore any related files in this DIR */
 
         let fileheader = FileHeader::new(options.segment_size);
-        let file_name = format!("{}-{}.seg", fileheader.base_seq, curr_timestamp_ns());
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(&file_name);
+        let file_name = format!("{}-{}.seg", fileheader.base_seq, 0);
 
         let mut writer =
             unsafe { Writer::open(dir.as_ref().join(file_name), options.segment_size as _) }?;
 
-        writer.append(bytes_of(&fileheader))?;
+        writer.write_with(64 << 10, |slice| {
+            slice[..size_of::<FileHeader>()].copy_from_slice(bytes_of(&fileheader));
+        })?;
         Ok(Self {
             writer,
             seq: fileheader.base_seq,
