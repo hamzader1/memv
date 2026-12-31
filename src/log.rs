@@ -1,0 +1,135 @@
+use std::fs::OpenOptions;
+use std::path::Path;
+
+use bytemuck::{Pod, Zeroable, bytes_of};
+
+use crate::{FileBacked, Result, Writer};
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
+pub struct FileHeader {
+    pub magic: [u8; 8],
+    pub version: u32,
+    pub endian: u8,
+    pub _pad0: [u8; 3],
+    pub base_seq: u64,
+    pub segment_size: u64,
+    pub schema_id: u64,
+}
+
+impl FileHeader {
+    pub fn new(segment_size: u64) -> Self {
+        Self {
+            magic: *b"____MEMV",
+            version: 1,
+            endian: 0,
+            _pad0: [0; 3],
+            base_seq: 0,
+            segment_size,
+            schema_id: 0,
+        }
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
+pub struct Checkpoint {
+    pub magic: [u8; 8],
+    pub version: u32,
+    pub sealed: u8,
+    pub _pad0: [u8; 3],
+    pub sequence: u64,
+    pub durable_len: u64,
+    pub checksum: u32,
+    pub _pad1: [u8; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
+pub struct RecordHeader {
+    pub len: u32,
+    pub kind: u16,
+    pub flags: u16,
+    pub seq: u64,
+    pub timestamp_ns: u64,
+    pub crc32c: u32,
+    pub reserved: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<FileHeader>() == 40);
+const _: () = assert!(core::mem::size_of::<Checkpoint>() == 40);
+const _: () = assert!(core::mem::size_of::<RecordHeader>() == 32);
+
+pub struct Log {
+    writer: Writer<FileBacked>,
+    seq: u64,
+}
+
+#[allow(clippy::missing_safety_doc)]
+impl Log {
+    pub unsafe fn open(dir: impl AsRef<Path>, options: Options) -> Result<Self> {
+        /* For the time being ignore any related files in this DIR */
+        let timestamp_ns = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0);
+
+        let fileheader = FileHeader::new(options.segment_size);
+        let file_name = format!("{}-{}.seg", fileheader.base_seq, timestamp_ns);
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&file_name);
+
+        let mut writer =
+            unsafe { Writer::open(dir.as_ref().join(file_name), options.segment_size as _) }?;
+
+        writer.append(bytes_of(&fileheader))?;
+        Ok(Self {
+            writer,
+            seq: fileheader.base_seq,
+        })
+    }
+}
+
+pub struct Options {
+    pub segment_size: u64,
+    pub sync: SyncPolicy,
+    pub max_total_size: u64,
+    pub backpressure: Backpressure,
+}
+
+impl Options {
+    pub fn new(segment_size: u64, max_total_size: u64, backpressure: Backpressure) -> Self {
+        Self {
+            segment_size,
+            sync: SyncPolicy::Manual,
+            max_total_size,
+            backpressure,
+        }
+    }
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            segment_size: 64 << 20,
+            sync: SyncPolicy::default(),
+            max_total_size: 1024 << 20,
+            backpressure: Backpressure::default(),
+        }
+    }
+}
+
+#[derive(Default)]
+pub enum SyncPolicy {
+    #[default]
+    Manual,
+}
+#[derive(Default)]
+pub enum Backpressure {
+    DropOldest,
+    #[default]
+    Fail,
+}
