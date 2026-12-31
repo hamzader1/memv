@@ -150,6 +150,9 @@ impl<B: Backing> Writer<B> {
         self.commited = target_len;
         Ok(())
     }
+    pub(crate) fn as_raw_params(&self) -> (*mut u8, usize) {
+        (self.inner.base.cast::<u8>(), self.inner.len())
+    }
 }
 
 pub struct Reader {
