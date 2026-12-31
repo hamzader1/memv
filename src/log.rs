@@ -183,6 +183,7 @@ fn write_at(dst: &mut [u8], offset: usize, src: &[u8]) {
     dst[offset..offset + src.len()].copy_from_slice(src);
 }
 
+#[derive(Debug)]
 pub struct Position {
     epoch: u64,
     seq: u64,
