@@ -1,9 +1,13 @@
+use bytemuck::{Pod, Zeroable, bytes_of};
+use crc32c::crc32c;
 use std::fs::OpenOptions;
 use std::path::Path;
 
-use bytemuck::{Pod, Zeroable, bytes_of};
-
+use crate::error::Error;
+use crate::sys::align_up;
 use crate::{FileBacked, Result, Writer};
+
+pub const MIN_SEGMENT_SIZE: u64 = 64 << 10;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
@@ -44,7 +48,7 @@ pub struct Checkpoint {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable, Default)]
 pub struct RecordHeader {
     pub len: u32,
     pub kind: u16,
@@ -175,4 +179,27 @@ pub enum Backpressure {
     DropOldest,
     #[default]
     Fail,
+}
+
+fn curr_timestamp_ns() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0)
+}
+
+#[inline]
+fn write_at(dst: &mut [u8], offset: usize, src: &[u8]) {
+    dst[offset..offset + src.len()].copy_from_slice(src);
+}
+
+pub struct Position {
+    epoch: u64,
+    seq: u64,
+}
+
+impl Position {
+    fn new(epoch: u64, seq: u64) -> Self {
+        Self { epoch, seq }
+    }
 }
