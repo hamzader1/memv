@@ -91,6 +91,40 @@ impl Log {
             seq: fileheader.base_seq,
         })
     }
+    pub fn append(&mut self, payload: &[u8]) -> Result<Position> {
+        self.append_kind(0, payload)
+    }
+
+    pub fn append_kind(&mut self, kind: u16, payload: &[u8]) -> Result<Position> {
+        if payload.len() + size_of::<RecordHeader>() > self.config.segment_size as _ {
+            return Err(Error::TooLarge);
+        }
+        let mut recordheader = RecordHeader {
+            len: payload.len() as u32,
+            kind,
+            flags: 0,
+            seq: self.seq + 1,
+            timestamp_ns: curr_timestamp_ns(),
+            crc32c: 0,
+            reserved: 0,
+        };
+        recordheader.crc32c = crc32c(payload);
+        let padded = align_up(payload.len(), 8)?;
+
+        let mapped = unsafe {
+            let (base, len) = self.writer.as_raw_params();
+            std::slice::from_raw_parts_mut(base, len)
+        };
+        write_at(&mut mapped[..], self.offset as _, bytes_of(&recordheader));
+        write_at(
+            &mut mapped[..],
+            size_of::<RecordHeader>() + self.offset,
+            payload,
+        );
+        self.seq += 1;
+        self.offset += size_of::<RecordHeader>() + padded;
+        Ok(Position::new(self.epoch, self.seq))
+    }
 }
 
 pub struct Options {
