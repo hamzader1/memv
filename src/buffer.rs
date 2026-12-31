@@ -2,7 +2,7 @@ use crate::page_size;
 use crate::sys::align_up;
 
 use super::{Result, error::Error::*, sys::unix::MemvInner};
-use std::fs::OpenOptions;
+use std::fs::{OpenOptions, TryLockError};
 use std::marker::PhantomData;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -152,6 +152,13 @@ impl<B: Backing> Writer<B> {
     }
     pub(crate) fn as_raw_params(&self) -> (*mut u8, usize) {
         (self.inner.base.cast::<u8>(), self.inner.len())
+    }
+
+    pub fn write_with<R>(&mut self, n: usize, f: impl FnOnce(&mut [u8]) -> R) -> Result<R> {
+        let buf = self.spare(n)?;
+        let out = f(buf);
+        self.publish(n)?;
+        Ok(out)
     }
 }
 
