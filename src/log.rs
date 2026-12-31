@@ -62,19 +62,25 @@ const _: () = assert!(core::mem::size_of::<RecordHeader>() == 32);
 pub struct Log {
     writer: Writer<FileBacked>,
     seq: u64,
+    epoch: u64,
+    config: Options,
+    offset: usize,
 }
 
 #[allow(clippy::missing_safety_doc)]
 impl Log {
     pub unsafe fn open(dir: impl AsRef<Path>, options: Options) -> Result<Self> {
+        if options.segment_size > options.max_total_size {
+            return Err(Error::InvalidMaxTotalSize);
+        }
+        if options.segment_size < MIN_SEGMENT_SIZE {
+            return Err(Error::InvalidSegmentSize);
+        }
+
         /* For the time being ignore any related files in this DIR */
-        let timestamp_ns = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos() as u64)
-            .unwrap_or(0);
 
         let fileheader = FileHeader::new(options.segment_size);
-        let file_name = format!("{}-{}.seg", fileheader.base_seq, timestamp_ns);
+        let file_name = format!("{}-{}.seg", fileheader.base_seq, curr_timestamp_ns());
         let file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -89,6 +95,9 @@ impl Log {
         Ok(Self {
             writer,
             seq: fileheader.base_seq,
+            config: options,
+            offset: 64 << 10,
+            epoch: 0,
         })
     }
     pub fn append(&mut self, payload: &[u8]) -> Result<Position> {
