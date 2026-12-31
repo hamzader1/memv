@@ -8,6 +8,14 @@ pub enum Error {
     ZeroLength,
     Locked,
     Full { remaining: usize, requested: usize },
+    TooLarge,
+    Corrupt,
+    Poisoned,
+    Lagged,
+    Rewound,
+    SchemaMismatch,
+    UnknownVersion,
+    Unsupported,
 }
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -16,10 +24,7 @@ impl std::fmt::Display for Error {
             Self::InvalidAlignment => write!(f, "invalid memory alignment"),
             Self::MissingFile => write!(f, "file-backed writer has no file"),
             Self::ZeroLength => write!(f, "zero-length mapping is not allowed"),
-            Self::Locked => write!(
-                f,
-                "lock acquisition failed because the operation would block"
-            ),
+            Self::Locked => write!(f, "another writer has this log"),
             Self::Full {
                 remaining,
                 requested,
