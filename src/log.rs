@@ -123,19 +123,13 @@ impl Log {
         };
         recordheader.crc32c = crc32c(payload);
         let padded = align_up(payload.len(), 8)?;
+        self.writer
+            .write_with(padded + size_of::<RecordHeader>(), |mapped| {
+                write_at(&mut mapped[..], 0, bytes_of(&recordheader));
+                write_at(&mut mapped[..], size_of::<RecordHeader>(), payload);
+            })?;
 
-        let mapped = unsafe {
-            let (base, len) = self.writer.as_raw_params();
-            std::slice::from_raw_parts_mut(base, len)
-        };
-        write_at(&mut mapped[..], self.offset as _, bytes_of(&recordheader));
-        write_at(
-            &mut mapped[..],
-            size_of::<RecordHeader>() + self.offset,
-            payload,
-        );
         self.seq += 1;
-        self.offset += size_of::<RecordHeader>() + padded;
         Ok(Position::new(self.epoch, self.seq))
     }
 }
