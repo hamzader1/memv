@@ -1,11 +1,13 @@
 use bytemuck::{Pod, Zeroable, bytes_of};
 use crc32c::crc32c;
+use cuffer;
 use std::fs::OpenOptions;
+use std::iter;
 use std::path::Path;
 
 use crate::error::Error;
 use crate::sys::align_up;
-use crate::{FileBacked, Result, Writer};
+use crate::{FileBacked, Reader, Result, Writer};
 
 pub const MIN_SEGMENT_SIZE: u64 = 64 << 10;
 
