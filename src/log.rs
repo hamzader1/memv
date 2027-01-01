@@ -194,3 +194,60 @@ impl Position {
         Self { epoch, seq }
     }
 }
+
+#[derive(Debug)]
+pub struct LogReader {
+    inner: Reader,
+    offset: usize,
+    epoch: u64,
+}
+
+#[allow(clippy::should_implement_trait)] /* Remove ASAP */
+impl LogReader {
+    pub fn next(&mut self) -> Result<Option<Record<'_>>> {
+        let mut cursor = cuffer::Cursor::at(self.inner.as_slice(), self.offset)?;
+        if cursor.is_empty() {
+            return Ok(None);
+        }
+        let record_header = bytemuck::pod_read_unaligned::<RecordHeader>(
+            cursor.read_slice(size_of::<RecordHeader>())?,
+        );
+        let payload = cursor.read_slice(record_header.len as _)?;
+        let pad = align_up(record_header.len as usize, 8)? - record_header.len as usize;
+        cursor.skip(pad)?;
+        self.offset = cursor.position();
+
+        Ok(Some(Record {
+            kind: record_header.kind,
+            timestamp_ns: record_header.timestamp_ns,
+            position: Position::new(self.epoch, record_header.seq),
+            payload,
+        }))
+    }
+}
+
+#[derive(Debug)]
+pub struct Record<'a> {
+    kind: u16,
+    position: Position,
+    payload: &'a [u8],
+    timestamp_ns: u64,
+}
+
+impl<'a> Record<'a> {
+    pub const fn len(&self) -> usize {
+        self.payload.len()
+    }
+    pub const fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+    pub fn kind(&self) -> u16 {
+        self.kind
+    }
+    pub fn timestamp_ns(&self) -> u64 {
+        self.timestamp_ns
+    }
+    pub fn payload(&self) -> &'a [u8] {
+        self.payload
+    }
+}
