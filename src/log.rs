@@ -214,7 +214,22 @@ pub struct LogReader {
 
 #[allow(clippy::should_implement_trait)] /* Remove ASAP */
 impl LogReader {
-    pub fn next(&mut self) -> Result<Option<Record<'_>>> {
+    pub fn from_start(self) -> Self {
+        Self {
+            inner: self.inner,
+            offset: 64 << 10,
+            epoch: self.epoch,
+        }
+    }
+    pub fn from_end(self) -> Self {
+        let end = self.inner.len();
+        Self {
+            inner: self.inner,
+            offset: end,
+            epoch: self.epoch,
+        }
+    }
+    pub fn next_record(&mut self) -> Result<Option<Record<'_>>> {
         let mut cursor = cuffer::Cursor::at(self.inner.as_slice(), self.offset)?;
         if cursor.is_empty() {
             return Ok(None);
