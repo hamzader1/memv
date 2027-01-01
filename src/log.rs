@@ -128,6 +128,14 @@ impl Log {
         self.seq += 1;
         Ok(Position::new(self.epoch, self.seq))
     }
+
+    pub fn reader(&self) -> LogReader {
+        LogReader {
+            inner: self.writer.reader(),
+            offset: 64 << 10,
+            epoch: self.epoch,
+        }
+    }
 }
 
 pub struct Options {
